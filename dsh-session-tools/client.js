@@ -1465,11 +1465,25 @@ window.__ModuleLoader__.load({ id: "dsh-session-tools", factory: (require) => {
                   } catch (eWs) { workspaceTarget = null; }
                   var openTarget = workspaceTarget !== null ? workspaceTarget : request.path;
                   if (typeof openTarget !== "string" || openTarget.length === 0) return;
-                  var remoteSession = ctx.get("remote.session");
-                  if (remoteSession === void 0 || typeof remoteSession.openWorkspacePath !== "function") return;
-                  Promise.resolve(remoteSession.openWorkspacePath({ path: openTarget })).catch(function (reason) {
-                    if (typeof console !== "undefined") console.warn("dsh-session-tools: open explorer failed:", reason);
-                  });
+                  // DSH 新版把原生打开从 session/openWorkspacePath 移到 desktopFiles/open，
+                  // 参数与语义不变（不传 action = 直接打开该目录）。旧接口留作回退。
+                  var dispatched = false;
+                  try {
+                    var desktopFiles = ctx.get("remote.desktopFiles");
+                    if (desktopFiles !== void 0 && desktopFiles !== null && typeof desktopFiles.open === "function") {
+                      Promise.resolve(desktopFiles.open({ path: openTarget })).catch(function (reason) {
+                        if (typeof console !== "undefined") console.warn("dsh-session-tools: desktopFiles.open failed:", reason);
+                      });
+                      dispatched = true;
+                    }
+                  } catch (eDf) { dispatched = false; }
+                  if (dispatched !== true) {
+                    var remoteSession = ctx.get("remote.session");
+                    if (remoteSession === void 0 || typeof remoteSession.openWorkspacePath !== "function") return;
+                    Promise.resolve(remoteSession.openWorkspacePath({ path: openTarget })).catch(function (reason) {
+                      if (typeof console !== "undefined") console.warn("dsh-session-tools: open explorer failed:", reason);
+                    });
+                  }
                   return;
                 }
                 var uiWorkspace = ctx.get("uiWorkspace");
@@ -1557,12 +1571,19 @@ window.__ModuleLoader__.load({ id: "dsh-session-tools", factory: (require) => {
               hooks: { sessions: ctx.sessions.list, workspaces: ctx.workspaces.list },
               restoreSessions: restoreMany,
               archiveSessions: archiveMany,
-              // 打开会话存储目录：openWorkspacePath 不传 action = 直接打开该目录本身
+              // 打开会话存储目录：不传 action = 直接打开该目录本身
               //（传 action:"reveal" 会退到上一级、只选中该文件夹，用户实测不要这个）
+              // DSH 新版接口是 desktopFiles/open；旧的 session/openWorkspacePath 留作回退
               openSessionsDir: function (path) {
+                try {
+                  var desktopFiles = ctx.get("remote.desktopFiles");
+                  if (desktopFiles !== void 0 && desktopFiles !== null && typeof desktopFiles.open === "function") {
+                    return Promise.resolve(desktopFiles.open({ path: path }));
+                  }
+                } catch (eDf) { /* 回退旧接口 */ }
                 var remoteSession = ctx.get("remote.session");
                 if (remoteSession === void 0 || typeof remoteSession.openWorkspacePath !== "function") {
-                  return Promise.reject(new Error("remote.session.openWorkspacePath unavailable"));
+                  return Promise.reject(new Error("desktopFiles.open / session.openWorkspacePath unavailable"));
                 }
                 return remoteSession.openWorkspacePath({ path: path });
               },
@@ -1722,6 +1743,6 @@ window.__ModuleLoader__.load({ id: "dsh-session-tools", factory: (require) => {
   }
 
   exports.apply = apply;
-  exports.inject = ["slots", "locale", "sessions", "workspaces", "remote", "remote.session"];
+  exports.inject = ["slots", "locale", "sessions", "workspaces", "remote", "remote.session", "remote.desktopFiles"];
   return module.exports;
 }});

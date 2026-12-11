@@ -604,6 +604,14 @@ function nameEl(text, isUser) {
 	      if (ctx === null) return;
 	      var path = resolveWorkspacePath();
 	      if (path === null) return;
+	      // DSH 新版：原生打开走 desktopFiles/open；旧版 session/openWorkspacePath 留作回退
+	      try {
+	        var desktopFiles = ctx.get("remote.desktopFiles");
+	        if (desktopFiles !== void 0 && desktopFiles !== null && typeof desktopFiles.open === "function") {
+	          Promise.resolve(desktopFiles.open({ path: path })).catch(function () { /* 忽略 */ });
+	          return;
+	        }
+	      } catch (eDf) { /* 回退旧接口 */ }
 	      try {
 	        var svc = ctx.get("remote.session");
 	        if (svc === void 0 || svc === null || typeof svc.openWorkspacePath !== "function") return;
@@ -1984,7 +1992,7 @@ function nameEl(text, isUser) {
 	    exports.apply = apply
 	    // 严格注入：设置区需要 slots（注册槽位）与 locale（词条）；
 	    // 资源管理器按钮需要会话/工作区/远程服务
-	    exports.inject = ["slots", "locale", "sessions", "workspaces", "remote", "remote.session"]
+	    exports.inject = ["slots", "locale", "sessions", "workspaces", "remote", "remote.session", "remote.desktopFiles"]
 	    return module.exports
 
 	    return module.exports;
