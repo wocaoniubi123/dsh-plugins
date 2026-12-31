@@ -729,45 +729,73 @@ function nameEl(text, isUser) {
 	        return String(text || "").replace(/\s+/g, " ").trim();
 	      } catch (e) { return ""; }
 	    }
-	    // 宿主全局模型目录：remote.session.modelCatalog() → [{ provider, model, name }]
+	    // 目录的 default 路由：文本实在匹配不到时兜底
+	    var catalogDefaultRoute = null;
+	    // 解析 modelCatalog / models.catalog 的返回 → [{ provider, model, name }]
+	    function parseCatalogResult(result) {
+	      if (result === void 0 || result === null || result.ok !== true) return null;
+	      var value = result.value !== void 0 && result.value !== null ? result.value : {};
+	      var def = value.default;
+	      if (def !== void 0 && def !== null && typeof def.provider === "string" && typeof def.model === "string") {
+	        catalogDefaultRoute = { provider: def.provider, model: def.model, reasoningEffort: "" };
+	      }
+	      var groups = Array.isArray(value.groups) ? value.groups : [];
+	      var out = [];
+	      for (var i = 0; i < groups.length; i++) {
+	        var group = groups[i];
+	        if (group === null || group === void 0) continue;
+	        var provider = typeof group.id === "string" ? group.id : (typeof group.provider === "string" ? group.provider : "");
+	        var models = Array.isArray(group.models) ? group.models : [];
+	        for (var j = 0; j < models.length; j++) {
+	          var m = models[j];
+	          if (m === null || m === void 0 || typeof m.id !== "string") continue;
+	          out.push({ provider: provider, model: m.id, name: typeof m.name === "string" ? m.name : m.id });
+	        }
+	      }
+	      return out;
+	    }
+	    function legacyCatalog() {
+	      try {
+	        var remote = pluginCtx !== null ? pluginCtx.get("remote.session") : null;
+	        if (remote === void 0 || remote === null || typeof remote.modelCatalog !== "function") return Promise.resolve(null);
+	        return Promise.resolve(remote.modelCatalog()).then(parseCatalogResult, function () { return null; });
+	      } catch (e) { return Promise.resolve(null); }
+	    }
+	    // 宿主全局模型目录：新版是 models/catalog（modelController），旧版是 session/modelCatalog
 	    function readModelCatalog() {
 	      try {
 	        if (pluginCtx === null) return Promise.resolve(null);
-	        var remote = pluginCtx.get("remote.session");
-	        if (remote === void 0 || remote === null || typeof remote.modelCatalog !== "function") return Promise.resolve(null);
-	        return Promise.resolve(remote.modelCatalog()).then(function (result) {
-	          if (result === void 0 || result === null || result.ok !== true) return null;
-	          var groups = result.value !== void 0 && Array.isArray(result.value.groups) ? result.value.groups : [];
-	          var out = [];
-	          for (var i = 0; i < groups.length; i++) {
-	            var group = groups[i];
-	            if (group === null || group === void 0) continue;
-	            var provider = typeof group.id === "string" ? group.id : (typeof group.provider === "string" ? group.provider : "");
-	            var models = Array.isArray(group.models) ? group.models : [];
-	            for (var j = 0; j < models.length; j++) {
-	              var m = models[j];
-	              if (m === null || m === void 0 || typeof m.id !== "string") continue;
-	              out.push({ provider: provider, model: m.id, name: typeof m.name === "string" ? m.name : m.id });
-	            }
+	        try {
+	          var modelsSvc = pluginCtx.get("remote.models");
+	          if (modelsSvc !== void 0 && modelsSvc !== null && typeof modelsSvc.catalog === "function") {
+	            return Promise.resolve(modelsSvc.catalog()).then(parseCatalogResult, function () { return legacyCatalog(); });
 	          }
-	          return out;
-	        }, function () { return null; });
+	        } catch (eNew) { /* 回退旧接口 */ }
+	        return legacyCatalog();
 	      } catch (e) { return Promise.resolve(null); }
+	    }
+	    function normModelName(s) {
+	      return String(s).toLowerCase().replace(/[\s\-_]/g, "");
 	    }
 	    // 用胶囊上的文字在目录里反查 provider/model（去掉「Max / High」这类档位后缀）
 	    function routeFromCapsuleText() {
 	      var text = capsuleModelName();
-	      if (text.length === 0) return Promise.resolve(null);
 	      return readModelCatalog().then(function (list) {
-	        if (list === null || list.length === 0) return null;
+	        if (list === null || list.length === 0) return catalogDefaultRoute;
 	        var cleaned = text.replace(/\s*(Max|High|Medium|Low|Minimal|最高|高|中|低|最低)\s*$/i, "").trim();
+	        if (cleaned.length === 0) return catalogDefaultRoute;
+	        var lower = cleaned.toLowerCase();
+	        var norm = normModelName(cleaned);
 	        var hits = [];
 	        for (var i = 0; i < list.length; i++) {
 	          var item = list[i];
-	          if (item.name === cleaned || item.model === cleaned) { hits.push(item); continue; }
-	          if (cleaned.indexOf(item.name) === 0 || cleaned.indexOf(item.model) === 0) hits.push(item);
+	          var nm = item.name || "";
+	          var id = item.model || "";
+	          if (item.name === cleaned || item.model === cleaned || nm.toLowerCase() === lower || id.toLowerCase() === lower) { hits.push(item); continue; }
+	          if ((nm.length > 0 && cleaned.indexOf(nm) === 0) || (id.length > 0 && cleaned.indexOf(id) === 0)) { hits.push(item); continue; }
+	          if (norm.length > 0 && (normModelName(nm) === norm || normModelName(id) === norm)) { hits.push(item); continue; }
 	        }
-	        if (hits.length === 0) return null;
+	        if (hits.length === 0) return catalogDefaultRoute;
 	        // 取最长匹配，避免 flash 抢先于 flash-vision 之类的短名
 	        hits.sort(function (a, b) { return (b.name.length + b.model.length) - (a.name.length + a.model.length); });
 	        return { provider: hits[0].provider, model: hits[0].model, reasoningEffort: "" };
