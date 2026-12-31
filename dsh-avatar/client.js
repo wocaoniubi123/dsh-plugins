@@ -40,6 +40,8 @@ window.__ModuleLoader__.load({
     var polishEnabled = false;
     var polishBtnEl = null;
     var polishToastEl = null;
+    var polishUndoText = null;
+    var polishUndoTimer = null;
     var pluginCtx = null;
 
     function avatarSize() {
@@ -973,8 +975,69 @@ function nameEl(text, isUser) {
 	        btn.textContent = "";
 	      }
 	    }
+	    // 撤回态：优化完 15 秒内按钮变成撤销图标，点它恢复原文本；到点自动变回 ✨
+	    function clearPolishUndo(btn) {
+	      try { if (polishUndoTimer !== null) { clearTimeout(polishUndoTimer); polishUndoTimer = null; } } catch (e) { /* 忽略 */ }
+	      polishUndoText = null;
+	      var target = btn !== null && btn !== void 0 ? btn : polishBtnEl;
+	      if (target !== null && target !== void 0) {
+	        target.removeAttribute("data-zy-undo");
+	        if (target.getAttribute("data-zy-busy") !== "1") {
+	          target.textContent = "✨";
+	          target.title = "优化提示词";
+	        }
+	      }
+	    }
+	    function startPolishUndo(btn, originalText) {
+	      clearPolishUndo(btn);
+	      polishUndoText = originalText;
+	      try {
+	        var ns = "http://www.w3.org/2000/svg";
+	        var svg = document.createElementNS(ns, "svg");
+	        svg.setAttribute("viewBox", "0 0 16 16");
+	        svg.setAttribute("width", "14");
+	        svg.setAttribute("height", "14");
+	        svg.setAttribute("aria-hidden", "true");
+	        var curve = document.createElementNS(ns, "path");
+	        curve.setAttribute("d", "M3 6.5h7.5a3 3 0 0 1 0 6H6.5");
+	        curve.setAttribute("fill", "none");
+	        curve.setAttribute("stroke", "currentColor");
+	        curve.setAttribute("stroke-width", "1.6");
+	        curve.setAttribute("stroke-linecap", "round");
+	        var arrow = document.createElementNS(ns, "path");
+	        arrow.setAttribute("d", "M5.5 3.5L2.5 6.5l3 3");
+	        arrow.setAttribute("fill", "none");
+	        arrow.setAttribute("stroke", "currentColor");
+	        arrow.setAttribute("stroke-width", "1.6");
+	        arrow.setAttribute("stroke-linecap", "round");
+	        arrow.setAttribute("stroke-linejoin", "round");
+	        svg.appendChild(curve);
+	        svg.appendChild(arrow);
+	        btn.textContent = "";
+	        btn.appendChild(svg);
+	      } catch (e) { btn.textContent = "↶"; }
+	      btn.setAttribute("data-zy-undo", "1");
+	      btn.title = "撤回这次优化（15 秒内有效）";
+	      polishUndoTimer = setTimeout(function () {
+	        polishUndoTimer = null;
+	        polishUndoText = null;
+	        btn.removeAttribute("data-zy-undo");
+	        if (btn.isConnected === true && btn.getAttribute("data-zy-busy") !== "1") {
+	          btn.textContent = "✨";
+	          btn.title = "优化提示词";
+	        }
+	      }, 15000);
+	    }
 	    function polishCurrentInput(btn) {
 	      if (btn === null || btn.getAttribute("data-zy-busy") === "1") return;
+	      // 撤回态：直接恢复原文本，不发请求
+	      if (btn.getAttribute("data-zy-undo") === "1") {
+	        var undoEl = findComposerInput();
+	        var saved = polishUndoText;
+	        clearPolishUndo(btn);
+	        if (undoEl !== null && saved !== null) replaceComposerText(undoEl, saved);
+	        return;
+	      }
 	      var el = findComposerInput();
 	      if (el === null) { flashPolish(btn, "找不到输入框"); return; }
 	      // 空草稿也允许：host 会用上下文里最近的助手回复生成下一步指令
@@ -997,8 +1060,9 @@ function nameEl(text, isUser) {
 	          btn.title = "优化提示词";
 	          var next = result !== null && result !== void 0 && typeof result.text === "string" ? result.text : "";
 	          if (next.length === 0) { flashPolish(btn, "模型没返回内容"); return; }
-	          var ok = replaceComposerText(el, next);
-	          if (ok !== true) flashPolish(btn, "写回输入框失败");
+		          var ok = replaceComposerText(el, next);
+		          if (ok !== true) flashPolish(btn, "写回输入框失败");
+		          else startPolishUndo(btn, text);
 	        });
 	      }).catch(function (err) {
 	        // 路由解析或调用内部抛的异常也接住，统一走气泡
@@ -1103,6 +1167,8 @@ function nameEl(text, isUser) {
 	        explorerBtnEl = null;
 	        if (polishBtnEl !== null && polishBtnEl.isConnected === true) polishBtnEl.remove();
 	        polishBtnEl = null;
+	        try { if (polishUndoTimer !== null) { clearTimeout(polishUndoTimer); polishUndoTimer = null; } } catch (eU) { /* 忽略 */ }
+	        polishUndoText = null;
 	        if (polishToastEl !== null && polishToastEl.isConnected === true) polishToastEl.remove();
 	        polishToastEl = null;
 	        var styles = document.querySelectorAll('style[data-plugin="dsh-avatar"]');
@@ -1150,6 +1216,8 @@ function nameEl(text, isUser) {
 		        ".zy_polishBtn[data-zy-busy=\"1\"] svg{display:block;animation:zy_polish_spin .8s linear infinite}" +
 		        "@keyframes zy_polish_spin{to{transform:rotate(360deg)}}" +
 		        ".zy_polishBtn[data-zy-error=\"1\"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e5484d) 22%,transparent)}" +
+		        // 可撤回态：按钮变撤销图标，给个浅底色提示能点
+		        ".zy_polishBtn[data-zy-undo=\"1\"]{background:color-mix(in srgb,var(--dsw-alias-state-info-primary,#3182ce) 18%,transparent);color:var(--dsw-alias-state-info-primary,#3182ce)}" +
 		        // 失败提示气泡：贴在按钮上方，带「重试」
 		        ".zy_polishToast{position:fixed;left:0;top:0;transform:translateX(-50%);display:flex;align-items:center;gap:8px;width:max-content;max-width:340px;padding:7px 8px 7px 10px;border-radius:9px;background:var(--dsw-alias-bg-layer-3,#2a2a2c);border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.14));box-shadow:0 8px 24px rgba(0,0,0,.38);font-size:12px;line-height:1.45;color:var(--dsw-alias-label-primary);z-index:40}" +
 		        ".zy_polishToastText{flex:1;min-width:0;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere}" +
