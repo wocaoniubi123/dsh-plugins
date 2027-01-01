@@ -680,12 +680,19 @@ window.__ModuleLoader__.load({ id: "dsh-model-effort", factory: (require) => {
   // 编辑卡的路由 key：editorRoute 标签优先；官方只在 displayName ≠ key 时渲染该
   // 标签（同名供应商如 flatkey 没有），此时用卡内标题匹配 displayName 或直接当 key。
   function injectorRouteOf(card) {
-    var tag = card.querySelector('[class*="editorRoute"]');
+    // 新版 DSH 的编辑区拆成「行头 rowHead（含 editorRoute/rowName）+ 行体 _editor（含模型行）」，
+    // 传进来的 card 可能只是行体，所以找不到就往整行 rowCard 找。
+    var scopeEl = card;
+    var tag = scopeEl.querySelector('[class*="editorRoute"]');
+    if (!tag && typeof card.closest === "function") {
+      var rc = card.closest('[class*="rowCard"]');
+      if (rc) { scopeEl = rc; tag = rc.querySelector('[class*="editorRoute"]'); }
+    }
     if (tag) {
       var key = (tag.textContent || "").trim();
       if (key.length > 0) return key;
     }
-    var title = card.querySelector('[class*="editorTitle"], [class*="rowName"]');
+    var title = scopeEl.querySelector('[class*="editorTitle"], [class*="rowName"]');
     if (title) {
       var t = (title.textContent || "").trim();
       if (t.length > 0) {
@@ -705,14 +712,23 @@ window.__ModuleLoader__.load({ id: "dsh-model-effort", factory: (require) => {
     return "";
   }
   // 未保存新提供方卡的 route 兜底：官方 route 解析依赖配置里已有该提供方，
-  // 新卡还没有。取卡内"Provider ID"输入框的值当临时 route——创建提供方后
-  // settings 里的键就是它，staging 届时能对上号自动落盘。ID 为空返回空跳过。
+  // 新卡还没有。取卡内"Provider ID / 提供方 ID"输入框的值当临时 route。
   function injectorPendingRouteOf(card) {
-    var inputs = card.querySelectorAll("input[aria-label]");
+    var scopeEl = card;
+    var inputs = scopeEl.querySelectorAll("input[aria-label]");
+    var hasPid = false;
     for (var i = 0; i < inputs.length; i++) {
       var al = inputs[i].getAttribute("aria-label") || "";
-      if (al.indexOf("Provider ID") === 0 || al.indexOf("Provider Id") === 0) {
-        return String(inputs[i].value || "").trim();
+      if (al.indexOf("Provider ID") === 0 || al.indexOf("Provider Id") === 0 || al.indexOf("提供方 ID") === 0 || al.indexOf("提供方ID") === 0) { hasPid = true; break; }
+    }
+    if (!hasPid && typeof card.closest === "function") {
+      var rc = card.closest('[class*="rowCard"]');
+      if (rc) { scopeEl = rc; inputs = scopeEl.querySelectorAll("input[aria-label]"); }
+    }
+    for (var j = 0; j < inputs.length; j++) {
+      var al2 = inputs[j].getAttribute("aria-label") || "";
+      if (al2.indexOf("Provider ID") === 0 || al2.indexOf("Provider Id") === 0 || al2.indexOf("提供方 ID") === 0 || al2.indexOf("提供方ID") === 0) {
+        return String(inputs[j].value || "").trim();
       }
     }
     return "";
@@ -804,7 +820,7 @@ window.__ModuleLoader__.load({ id: "dsh-model-effort", factory: (require) => {
     if (!wrap) {
       wrap = document.createElement("div");
       wrap.setAttribute(CAP_MARK, "");
-      wrap.style.cssText = "display:inline-flex;align-items:center;gap:8px;flex-wrap:nowrap;margin-left:6px;font-size:12px;line-height:22px;color:var(--dsw-alias-label-secondary);vertical-align:middle";
+      wrap.style.cssText = "display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;row-gap:4px;max-width:100%;margin-left:6px;font-size:12px;line-height:22px;color:var(--dsw-alias-label-secondary);vertical-align:middle";
       var err = document.createElement("span");
       err.style.cssText = "color:var(--dsw-alias-state-error-primary);font-size:12px";
       wrap.appendChild(err);
@@ -813,28 +829,32 @@ window.__ModuleLoader__.load({ id: "dsh-model-effort", factory: (require) => {
       // 这里只保留：待保存标识 + 连通性测试按钮。
       var modeSpan = document.createElement("span");
       modeSpan.setAttribute("data-ziyong-mode", "");
-      modeSpan.style.cssText = "font-size:11px;color:var(--dsw-alias-state-warn-label)";
+      modeSpan.style.cssText = "font-size:11px;color:var(--dsw-alias-state-warn-label);flex:none;white-space:nowrap";
       wrap.appendChild(modeSpan);
       // ── 连通性测试按钮：host 按卡内当前值（含未保存）发最小请求 ──
       var testBtn = document.createElement("button");
       testBtn.type = "button";
       testBtn.textContent = "测试";
       testBtn.title = "用该模型发一条最小请求测连通性（成功=延迟，失败=原因）";
-      // 与官方「文本 / 图片」勾选框同高同排（box-sizing + 固定高 22px、字号 12px），
-      // 只加水平内边距以免文字贴边；视觉上与勾选框那一行对齐。
-      testBtn.style.cssText = "box-sizing:border-box;height:22px;line-height:20px;font-family:inherit;font-size:12px;color:var(--dsw-alias-label-secondary);background:transparent;border:.5px solid var(--dsw-alias-border-l2);border-radius:6px;padding:0 6px;margin:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle";
+      // 白底黑字按钮（用户要求白底），hover 浅灰；尺寸与勾选框那一行协调
+      var TEST_BG = "#ffffff";
+      var TEST_BG_HOVER = "#f1f3f5";
+      testBtn.style.cssText = "box-sizing:border-box;height:24px;line-height:22px;font-family:inherit;font-size:12px;font-weight:500;color:#1f2328;background:" + TEST_BG + ";border:1px solid rgba(127,127,127,.35);border-radius:6px;padding:0 10px;margin:0;cursor:pointer;display:inline-flex;flex:none;white-space:nowrap;align-items:center;justify-content:center;vertical-align:middle";
+      testBtn.addEventListener("mouseenter", function () { if (!testBtn.disabled) testBtn.style.background = TEST_BG_HOVER; });
+      testBtn.addEventListener("mouseleave", function () { testBtn.style.background = TEST_BG; });
       var testResult = document.createElement("span");
-      testResult.style.cssText = "font-size:12px";
+      testResult.style.cssText = "font-size:12px;line-height:16px;flex:0 1 auto;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word";
       wrap.appendChild(testBtn);
       wrap.appendChild(testResult);
       testBtn.addEventListener("click", function () {
         var modelId = curId();
         if (!modelId) { testResult.textContent = "先填模型 ID"; testResult.style.color = "var(--dsw-alias-state-error-primary)"; return; }
-        var card = container.closest('[class*="editor"], [class*="rowCard"], [class*="addCard"]');
+        // 优先取整行 rowCard：行头行体拆开布局后，API 地址/密钥可能在行体 _editor 外面
+        var card = container.closest('[class*="rowCard"]') || container.closest('[class*="editor"], [class*="addCard"]');
         if (!card) return;
-        var urlInput = card.querySelector('input[aria-label="API 地址"]');
-        var apiSel = card.querySelector('select[aria-label="API 协议"]');
-        var keyInput = card.querySelector('input[aria-label="API 密钥"]');
+        var urlInput = card.querySelector('input[aria-label^="API 地址"]');
+        var apiSel = card.querySelector('select[aria-label^="API 协议"]');
+        var keyInput = card.querySelector('input[aria-label^="API 密钥"]') || card.querySelector('input[aria-label^="API Key"]');
         var baseURL = urlInput ? String(urlInput.value || "").trim() : "";
         if (!baseURL) { testResult.textContent = "API 地址为空"; testResult.style.color = "var(--dsw-alias-state-error-primary)"; return; }
         // apiKeyEnv：已保存读快照（权威），未保存按官方 deriveKeyRef 规则推导。
